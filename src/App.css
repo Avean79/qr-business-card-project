@@ -1,0 +1,4 @@
+/* App.css — мінімальний файл без Tailwind-магii */
+.app {
+  padding: 16px;
+}

@@ -42,6 +42,17 @@ function loadImage(src) {
 
 
 
+// ===== print & size helpers =====
+function mmToPx(mm, dpi = 300) {
+  return Math.round((mm / 25.4) * dpi);
+}
+
+const TEMPLATE_OPTIONS = [
+  { id: "web", label: "Web (1200×630)", w: 1200, h: 630, kind: "px" },
+  { id: "85x55", label: "85×55 mm", w: 85, h: 55, kind: "mm" },
+  { id: "90x50", label: "90×50 mm", w: 90, h: 50, kind: "mm" },
+  { id: "square", label: "Square (65×65 mm)", w: 65, h: 65, kind: "mm" },];
+
 export default function QRBusinessCardStudio() {
   // ===== contact form =====
   const [form, setForm] = useState({
@@ -61,6 +72,15 @@ export default function QRBusinessCardStudio() {
   const [gradientFrom, setGradientFrom] = useState("#0ea5e9");
   const [gradientTo, setGradientTo] = useState("#22c55e");
 
+  // ===== templates / sizes =====
+  const [templateId, setTemplateId] = useState("web");
+
+  // ===== print preparation =====
+  const [exportDpi, setExportDpi] = useState(300);
+  const [export300, setExport300] = useState(true);
+  const [cropMarks, setCropMarks] = useState(false);  const [showSafeZone, setShowSafeZone] = useState(false);
+
+
   const [mode, setMode] = useState("qr+text"); // qr+text | qr-only
 
   // positions and sizes are normalized (0..1) so they work for any resolution
@@ -72,7 +92,7 @@ export default function QRBusinessCardStudio() {
   const [qrLogoEnabled, setQrLogoEnabled] = useState(false);
   const [qrLogoScale, setQrLogoScale] = useState(0.22); // relative to QR size
 
-  const [textPosition, setTextPosition] = useState({ x: 0.25, y: 0.25 });
+  const [textPosition, setTextPosition] = useState({ x: 0.08, y: 0.28 });
 
   // text appearance
   const FONT_OPTIONS = [
@@ -84,9 +104,45 @@ export default function QRBusinessCardStudio() {
   const [textFont, setTextFont] = useState("system");
   const [textColor, setTextColor] = useState("#0f172a");
 
+  const template = TEMPLATE_OPTIONS.find((t) => t.id === templateId) || TEMPLATE_OPTIONS[0];
+  const baseW = template.kind === "mm" ? mmToPx(template.w, exportDpi) : template.w;
+  const baseH = template.kind === "mm" ? mmToPx(template.h, exportDpi) : template.h;
+
+  // logical card size in pixels (used for preview and export)
+  const cardW = baseW;
+  const cardH = baseH;
+
+  useEffect(() => {
+    // auto layout on template change to avoid overlaps
+    const baseQr = 420;
+    const landscape = cardW >= cardH;
+    const isSquare = Math.abs(cardW - cardH) < 2;
+
+    // target QR size: in landscape take ~42% of width; otherwise ~55% of width
+    const target = landscape ? Math.min(cardH * 0.78, cardW * 0.42) : Math.min(cardH * 0.48, cardW * 0.72);
+    const nextScale = Math.max(0.28, Math.min(1.0, target / baseQr));
+
+    setQrScale(nextScale);
+
+    // place elements in safe default positions
+    if (landscape) {
+      setTextPosition({ x: 0.08, y: 0.28 });
+      setQrPosition({ x: 0.74, y: 0.55 });
+    } else if (isSquare) {
+      setTextPosition({ x: 0.08, y: 0.25 });
+      setQrPosition({ x: 0.70, y: 0.62 });
+    } else {
+      // portrait (if any)
+      setTextPosition({ x: 0.08, y: 0.20 });
+      setQrPosition({ x: 0.70, y: 0.60 });
+    }
+  }, [templateId, cardW, cardH]);
 
 
-  const [showGlass, setShowGlass] = useState(true);
+
+
+  const [showGlass, setShowGlass] = useState(false);
+  const [glassScale, setGlassScale] = useState(1);
   const [showSparkles, setShowSparkles] = useState(true);
 
   // drag mode: what we move with the mouse
@@ -146,8 +202,8 @@ export default function QRBusinessCardStudio() {
     const ctx = canvas.getContext("2d");
     const dpi = window.devicePixelRatio || 1;
 
-    const width = 1200 * dpi;
-    const height = 630 * dpi;
+    const width = cardW * dpi;
+    const height = cardH * dpi;
     canvas.width = width;
     canvas.height = height;
     canvas.style.width = "100%";
@@ -194,11 +250,22 @@ export default function QRBusinessCardStudio() {
 
     const pad = 64 * dpi;
 
+    // safe zone overlay (preview)
+    if (showSafeZone) {
+      const inset = Math.round(Math.min(width, height) * 0.06);
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.65)";
+      ctx.lineWidth = Math.max(2, 2 * dpi);
+      ctx.setLineDash([8 * dpi, 8 * dpi]);
+      ctx.strokeRect(inset, inset, width - inset * 2, height - inset * 2);
+      ctx.restore();
+    }
+
     // glass panel
     if (showGlass) {
       ctx.save();
-      const glassWidth = width * 0.8;
-      const glassHeight = height * 0.8;
+      const glassWidth = width * 0.8 * glassScale;
+      const glassHeight = height * 0.8 * glassScale;
       const gx = (width - glassWidth) / 2;
       const gy = (height - glassHeight) / 2;
 
@@ -229,8 +296,9 @@ export default function QRBusinessCardStudio() {
 
     // text block (if not qr-only)
     if (mode !== "qr-only") {
-      const textX = textPosition.x * width;
-      const textY = textPosition.y * height;
+      const pad = 64 * dpi;
+      const textX = Math.min(width - pad, Math.max(pad, textPosition.x * width));
+      const textY = Math.min(height - pad, Math.max(pad, textPosition.y * height));
 
       ctx.textBaseline = "top";
       ctx.textAlign = "left";
@@ -387,7 +455,13 @@ if (subtitle) {
     logoPosition,
     logoScale,
     qrLogoEnabled,
-  ]);
+    cardW,
+    cardH,
+    glassScale,
+    showSafeZone,
+
+    templateId,
+    exportDpi]);
 
 
   useEffect(() => {
@@ -460,12 +534,207 @@ if (subtitle) {
     updatePositionFromMouse(e);
   };
 
-  const handleDownloadPng = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const renderToCanvas = async ({
+    targetCanvas,
+    targetW,
+    targetH,
+    dpiScale = 1,
+    includeCropMarks = false,
+    includeSafeZone = false,
+  }) => {
+    const ctx = targetCanvas.getContext("2d");
+    targetCanvas.width = targetW * dpiScale;
+    targetCanvas.height = targetH * dpiScale;
+
+    const width = targetW * dpiScale;
+    const height = targetH * dpiScale;
+
+    ctx.clearRect(0, 0, width, height);
+
+    const drawGradient = () => {
+      const grad = ctx.createLinearGradient(0, 0, width, height);
+      grad.addColorStop(0, gradientFrom);
+      grad.addColorStop(1, gradientTo);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+    };
+
+    if (backgroundMode === "image" && backgroundImageUrl) {
+      try {
+        const img = await loadImage(backgroundImageUrl);
+        const imgRatio = img.width / img.height;
+        const canvasRatio = width / height;
+
+        let dw, dh, dx, dy;
+        if (imgRatio > canvasRatio) {
+          dh = height;
+          dw = dh * imgRatio;
+          dx = (width - dw) / 2;
+          dy = 0;
+        } else {
+          dw = width;
+          dh = dw / imgRatio;
+          dx = 0;
+          dy = (height - dh) / 2;
+        }
+        ctx.drawImage(img, dx, dy, dw, dh);
+      } catch {
+        drawGradient();
+      }
+    } else {
+      drawGradient();
+    }
+
+    if (showGlass) {
+      ctx.save();
+      const glassWidth = width * 0.8 * glassScale;
+      const glassHeight = height * 0.8 * glassScale;
+      const gx = (width - glassWidth) / 2;
+      const gy = (height - glassHeight) / 2;
+
+      ctx.globalAlpha = 0.24;
+      ctx.fillStyle = "#020617";
+      roundRect(ctx, gx, gy, glassWidth, glassHeight, 40 * dpiScale);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.08;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2 * dpiScale;
+      roundRect(ctx, gx, gy, glassWidth, glassHeight, 40 * dpiScale);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const qrSize = Math.min(width, height) * 0.7 * qrScale;
+    // Generate a hi-res QR for export (avoid scaling a 512px data URL)
+    const qrCanvas = document.createElement('canvas');
+    await QRCode.toCanvas(qrCanvas, vcard, {
+      errorCorrectionLevel: 'H',
+      margin: 1,
+      width: Math.max(128, Math.round(qrSize)),
+      color: { dark: '#020617', light: '#ffffff' },
+    });
+    const qx = qrPosition.x * width - qrSize / 2;
+    const qy = qrPosition.y * height - qrSize / 2;
+
+    ctx.save();
+    const cardPad = 18 * dpiScale;
+    ctx.fillStyle = "#ffffff";
+    roundRect(ctx, qx - cardPad, qy - cardPad, qrSize + cardPad * 2, qrSize + cardPad * 2, 24 * dpiScale);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrCanvas, qx, qy, qrSize, qrSize);
+    ctx.restore();
+
+    if (qrLogoEnabled && qrLogoDataUrl) {
+      try {
+        const logo = await loadImage(qrLogoDataUrl);
+        const size = qrSize * qrLogoScale;
+        const lx = qx + qrSize / 2 - size / 2;
+        const ly = qy + qrSize / 2 - size / 2;
+        ctx.save();
+        ctx.fillStyle = "#ffffff";
+        roundRect(ctx, lx - 6 * dpiScale, ly - 6 * dpiScale, size + 12 * dpiScale, size + 12 * dpiScale, 10 * dpiScale);
+        ctx.fill();
+        ctx.restore();
+        ctx.drawImage(logo, lx, ly, size, size);
+      } catch {}
+    }
+
+    if (logoDataUrl) {
+      try {
+        const logo = await loadImage(logoDataUrl);
+        const base = Math.min(width, height) * 0.18 * logoScale;
+        const lx = logoPosition.x * width - base / 2;
+        const ly = logoPosition.y * height - base / 2;
+        ctx.drawImage(logo, lx, ly, base, base);
+      } catch {}
+    }
+
+    if (mode === "qr+text") {
+      const fontCss = FONT_OPTIONS.find((f) => f.id === textFont)?.css || FONT_OPTIONS[0].css;
+
+      const pad = 64 * dpiScale;
+      const tx = Math.min(width - pad, Math.max(pad, textPosition.x * width));
+      let ty = Math.min(height - pad, Math.max(pad, textPosition.y * height));
+
+      ctx.fillStyle = textColor;
+      ctx.textBaseline = "top";
+
+      ctx.font = `${44 * dpiScale}px ${fontCss}`;
+      ctx.fillText(`${form.firstName} ${form.lastName}`.trim(), tx, ty);
+      ty += 58 * dpiScale;
+
+      ctx.font = `${22 * dpiScale}px ${fontCss}`;
+      const subtitle = [form.title, form.company].filter(Boolean).join(" · ");
+      ctx.globalAlpha = 0.85;
+      ctx.fillText(subtitle, tx, ty);
+      ctx.globalAlpha = 1;
+      ty += 40 * dpiScale;
+
+      ctx.font = `${20 * dpiScale}px ${fontCss}`;
+      const tlines = [
+        form.phone && `📞  ${form.phone}`,
+        form.email && `✉️  ${form.email}`,
+        form.website && `🌐  ${form.website}`,
+        (form.city || form.country) && `📍  ${[form.city, form.country].filter(Boolean).join(", ")}`,
+      ].filter(Boolean);
+
+      ctx.globalAlpha = 0.85;
+      for (const l of tlines) {
+        ctx.fillText(l, tx, ty);
+        ty += 30 * dpiScale;
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    if (includeSafeZone) {
+      const inset = Math.round(Math.min(width, height) * 0.06);
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.7)";
+      ctx.lineWidth = Math.max(2, 2 * dpiScale);
+      ctx.setLineDash([8 * dpiScale, 8 * dpiScale]);
+      ctx.strokeRect(inset, inset, width - inset * 2, height - inset * 2);
+      ctx.restore();
+    }
+
+    if (includeCropMarks) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(0,0,0,0.75)";
+      ctx.lineWidth = 2 * dpiScale;
+      const m = 18 * dpiScale;
+      const l = 44 * dpiScale;
+      ctx.beginPath(); ctx.moveTo(m, m + l); ctx.lineTo(m, m); ctx.lineTo(m + l, m); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(width - m - l, m); ctx.lineTo(width - m, m); ctx.lineTo(width - m, m + l); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(m, height - m - l); ctx.lineTo(m, height - m); ctx.lineTo(m + l, height - m); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(width - m - l, height - m); ctx.lineTo(width - m, height - m); ctx.lineTo(width - m, height - m - l); ctx.stroke();
+      ctx.restore();
+    }
+
+  };
+
+  const handleDownloadPng = async () => {
+    const t = TEMPLATE_OPTIONS.find((x) => x.id === templateId) || TEMPLATE_OPTIONS[0];
+    const dpi = export300 ? exportDpi : 96;
+    const w = t.kind === "mm" ? mmToPx(t.w, dpi) : t.w;
+    const h = t.kind === "mm" ? mmToPx(t.h, dpi) : t.h;
+
+    const exportCanvas = document.createElement("canvas");
+    await renderToCanvas({
+      targetCanvas: exportCanvas,
+      targetW: w,
+      targetH: h,
+      dpiScale: 1,
+      includeCropMarks: cropMarks,
+      includeSafeZone: showSafeZone,
+});
+
     const link = document.createElement("a");
-    link.href = canvas.toDataURL("image/png");
-    link.download = "qr-business-card.png";
+    link.href = exportCanvas.toDataURL("image/png");
+    link.download = `qr-business-card-${templateId}.png`;
     link.click();
   };
 
@@ -477,19 +746,37 @@ if (subtitle) {
     reader.readAsDataURL(file);
   };
 
-  const handleDownloadPdf = () => {
+  
+  const handleDownloadPdf = async () => {
+    const t = TEMPLATE_OPTIONS.find((x) => x.id === templateId) || TEMPLATE_OPTIONS[0];
+    const dpi = export300 ? exportDpi : 96;
+    const w = t.kind === "mm" ? mmToPx(t.w, dpi) : t.w;
+    const h = t.kind === "mm" ? mmToPx(t.h, dpi) : t.h;
 
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const imgData = canvas.toDataURL("image/png");
+    const exportCanvas = document.createElement("canvas");
+    await renderToCanvas({
+      targetCanvas: exportCanvas,
+      targetW: w,
+      targetH: h,
+      dpiScale: 1,
+      includeCropMarks: false,
+      includeSafeZone: false,
+});
+
+    const imgData = exportCanvas.toDataURL("image/png");
+    const ptW = (w / dpi) * 72;
+    const ptH = (h / dpi) * 72;
+
     const pdf = new jsPDF({
-      orientation: "landscape",
+      orientation: ptW >= ptH ? "landscape" : "portrait",
       unit: "pt",
-      format: [1200, 630],
+      format: [ptW, ptH],
     });
-    pdf.addImage(imgData, "PNG", 0, 0, 1200, 630);
-    pdf.save("qr-business-card.pdf");
+
+    pdf.addImage(imgData, "PNG", 0, 0, ptW, ptH);
+    pdf.save(`qr-business-card-${templateId}.pdf`);
   };
+
 
   // ===== JSX UI =====
   return (
@@ -521,7 +808,7 @@ if (subtitle) {
               Contact data
             </h2>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center max-w-full overflow-hidden">
               <div>
                 <label className="text-xs text-slate-400">First name</label>
                 <input
@@ -540,7 +827,7 @@ if (subtitle) {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center max-w-full overflow-hidden">
               <div>
                 <label className="text-xs text-slate-400">Title</label>
                 <input
@@ -559,7 +846,7 @@ if (subtitle) {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center max-w-full overflow-hidden">
               <div>
                 <label className="text-xs text-slate-400">Phone</label>
                 <input
@@ -587,7 +874,7 @@ if (subtitle) {
                   onChange={handleInputChange("website")}
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center max-w-full overflow-hidden">
                 <div>
                   <label className="text-xs text-slate-400">City</label>
                   <input
@@ -749,13 +1036,13 @@ if (subtitle) {
             {/* text appearance */}
             <div className="space-y-2">
               <div className="text-xs text-slate-400">Text appearance</div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center max-w-full overflow-hidden">
                 <div className="space-y-1">
                   <div className="text-xs text-slate-400">Font</div>
                   <select
                     value={textFont}
                     onChange={(e) => setTextFont(e.target.value)}
-                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2 py-1 text-sm"
+                    className="h-10 w-full rounded-lg bg-slate-900 border border-slate-700 px-3 text-sm"
                   >
                     {FONT_OPTIONS.map((f) => (
                       <option key={f.id} value={f.id}>
@@ -778,7 +1065,7 @@ if (subtitle) {
                       type="text"
                       value={textColor}
                       onChange={(e) => setTextColor(e.target.value)}
-                      className="flex-1 rounded-lg bg-slate-900 border border-slate-700 px-2 py-1 text-sm font-mono"
+                      className="h-10 min-w-0 flex-1 rounded-lg bg-slate-900 border border-slate-700 px-3 text-sm font-mono truncate"
                     />
                   </div>
                 </div>
@@ -811,6 +1098,93 @@ if (subtitle) {
                 </div>
               </div>
             </div>
+
+            {/* templates */}
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <h3 className="text-sm font-semibold text-slate-300">
+                Templates (real sizes)
+              </h3>
+              <div className="space-y-2">
+                <div className="text-xs text-slate-400">Template</div>
+                <select
+                  value={templateId}
+                  onChange={(e) => setTemplateId(e.target.value)}
+                  className="h-10 w-full rounded-lg bg-slate-900 border border-slate-700 px-3 text-sm"
+                >
+                  {TEMPLATE_OPTIONS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="text-xs text-slate-500">
+                  Export size: {cardW}×{cardH}px {template.kind === "mm" ? `(at ${exportDpi} DPI)` : ""}
+                </div>
+              </div>
+            </div>
+
+            {/* print preparation */}
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <h3 className="text-sm font-semibold text-slate-300">
+                Print preparation
+              </h3>
+
+              <label className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-slate-300">300 DPI exports</span>
+                <input
+                  type="checkbox"
+                  checked={export300}
+                  onChange={(e) => setExport300(e.target.checked)}
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-sm text-slate-300">DPI</div>
+                <input
+                  type="number"
+                  min={72}
+                  max={600}
+                  step={1}
+                  value={exportDpi}
+                  onChange={(e) => setExportDpi(parseInt(e.target.value || "300", 10))}
+                  className="h-10 w-28 rounded-lg bg-slate-900 border border-slate-700 px-3 text-sm"
+                />
+              </div>
+
+              <label className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-slate-300">Crop marks</span>
+                <input
+                  type="checkbox"
+                  checked={cropMarks}
+                  onChange={(e) => setCropMarks(e.target.checked)}
+                />
+              </label>
+<label className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-slate-300">Safe zone highlighting</span>
+                <input
+                  type="checkbox"
+                  checked={showSafeZone}
+                  onChange={(e) => setShowSafeZone(e.target.checked)}
+                />
+              </label>
+
+              <div className="pt-2 border-t border-slate-800">
+                <div className="text-xs text-slate-400 mb-1">Glass panel size</div>
+                <input
+                  type="range"
+                  min={0.6}
+                  max={1.2}
+                  step={0.01}
+                  value={glassScale}
+                  onChange={(e) => setGlassScale(parseFloat(e.target.value))}
+                  className="w-full"
+                />
+                <div className="text-xs text-slate-500 mt-1">
+                  {Math.round(glassScale * 100)}%
+                </div>
+              </div>
+            </div>
+
 
             {/* background mode */}
             <div className="space-y-2 pt-2 border-t border-slate-800">
@@ -976,7 +1350,8 @@ if (subtitle) {
           </div>
 
           <div className="flex-1 flex items-center justify-center">
-            <div className="w-full max-w-3xl aspect-[1200/630] bg-slate-950 rounded-xl overflow-hidden border border-slate-800">
+            <div className="w-full max-w-3xl bg-slate-950 rounded-xl overflow-hidden border border-slate-800"
+                style={{ aspectRatio: `${cardW} / ${cardH}` }}>
               <canvas
                 ref={canvasRef}
                 className="w-full h-full cursor-move"
